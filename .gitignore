@@ -1,0 +1,21 @@
+# Virtual environments
+venv/
+.venv/
+__pypackages__/
+.uv-cache/
+.uv/
+uv.lock
+__pycache__/
+*.pyc
+
+# Downloaded content
+downloads/
+*.xml
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# UV
+uv.lock
+Backup
