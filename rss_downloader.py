@@ -1,6 +1,7 @@
 import os
 import re
 import requests
+import shutil
 import xml.etree.ElementTree as ET
 from urllib.parse import urlparse
 import time
@@ -15,6 +16,39 @@ import signal
 import json
 import hashlib
 import tempfile
+
+
+def parse_pubdate_for_year(pubdate_str):
+    """
+    Parse publication date string and extract the year.
+    
+    Args:
+        pubdate_str (str): Publication date string in RSS format
+        
+    Returns:
+        str or None: Year as string if parsing successful, None otherwise
+    """
+    if not pubdate_str:
+        return None
+        
+    # Try to parse standard RSS date format first (RFC 2822/822)
+    parsed_pubdate = parsedate(pubdate_str)
+    if parsed_pubdate:
+        return str(parsed_pubdate[0])  # Year is the first element of the parsedate tuple
+    else:
+        # If standard parsing fails, try to parse ISO 8601 format 'yyyy-MM-ddTHH:mm:ss'
+        # Handle various ISO 8601 formats by removing timezone info
+        # Remove timezone offset (like +02:00, -05:00) and Z suffix
+        clean_date = re.sub(r"[Zz]$", "", pubdate_str)  # Remove Z or z suffix
+        clean_date = re.sub(
+            r"([+-]\d{2}):?(\d{2})$", "", clean_date
+        )  # Remove +/-HH:MM or +/-HHMM timezone
+        try:
+            parsed_iso = time.strptime(clean_date, "%Y-%m-%dT%H:%M:%S")
+            return str(parsed_iso.tm_year)
+        except (ValueError, IndexError):
+            # If all parsing attempts fail, return None
+            return None
 
 
 def download_rss_xml(url):
@@ -312,8 +346,6 @@ def download_audio_files(
 
         try:
             # Download to a temporary file first
-            import tempfile
-
             with tempfile.NamedTemporaryFile(
                 mode="wb", delete=False, dir=album_directory, suffix=file_extension
             ) as temp_file:
@@ -349,8 +381,6 @@ def download_audio_files(
 
             if tag_success:
                 # Move the completed and tagged file to the final location
-                import shutil
-
                 shutil.move(temp_path, filepath)
                 print(f"  -> Saved as {filename}")
 
@@ -382,8 +412,6 @@ def download_audio_files(
 
 def clean_title_for_filename(title):
     """Clean title for filename and ID3 tags by removing number prefixes"""
-    import re
-
     # Remove number prefix with various formats:
     # 011 第一课问题3 -> 第一课问题3
     # 011 - 第一课问题3 -> 第一课问题3
@@ -546,29 +574,7 @@ def tag_single_file(
     # Determine year for tagging - use year_override if provided, otherwise extract from pubdate
     year_for_tag = year_override
     if year_for_tag is None and episode.get("pubdate"):
-        pubdate_str = episode["pubdate"]
-        # Try to parse standard RSS date format first (RFC 2822/822)
-        parsed_pubdate = parsedate(pubdate_str)
-        if parsed_pubdate:
-            year_for_tag = str(
-                parsed_pubdate[0]
-            )  # Year is the first element of the parsedate tuple
-        else:
-            # If standard parsing fails, try to parse ISO 8601 format 'yyyy-MM-ddTHH:mm:ss'
-            # Handle various ISO 8601 formats by removing timezone info
-            # Remove timezone offset (like +02:00, -05:00) and Z suffix
-            clean_date = re.sub(r"[Zz]$", "", pubdate_str)  # Remove Z or z suffix
-            clean_date = re.sub(
-                r"([+-]\d{2}):?(\d{2})$", "", clean_date
-            )  # Remove +/-HH:MM or +/-HHMM timezone
-            try:
-                import time
-
-                parsed_iso = time.strptime(clean_date, "%Y-%m-%dT%H:%M:%S")
-                year_for_tag = str(parsed_iso.tm_year)
-            except (ValueError, IndexError):
-                # If all parsing attempts fail, skip adding year tag
-                pass
+        year_for_tag = parse_pubdate_for_year(episode["pubdate"])
 
     # Determine cover data for this specific file based on priority rules
     current_cover_data = None
@@ -689,8 +695,13 @@ def tag_single_file(
 
     try:
         if file_ext == ".mp3":
-            audio_file = ID3(filepath)
-
+            try:
+                # Try to load existing ID3 tags
+                audio_file = ID3(filepath)
+            except:
+                # If no ID3 tags exist, create a new ID3 tag
+                audio_file = ID3()
+            
             # Add ID3 tags for MP3
             audio_file["TIT2"] = TIT2(encoding=3, text=clean_title)  # Title
             audio_file["TALB"] = TALB(encoding=3, text=album)  # Album
@@ -732,7 +743,7 @@ def tag_single_file(
                     data=current_cover_data,
                 )
 
-            audio_file.save(v2_version=3)  # Force ID3 tag version 2.3.0
+            audio_file.save(filepath, v2_version=3)  # Force ID3 tag version 2.3.0, and specify the file to save to
         elif file_ext in [".m4a", ".m4b", ".mp4", ".aac"]:
             try:
                 print(f"  -> Adding tags to {filename} (M4A)...")
@@ -925,31 +936,7 @@ def add_id3_tags(
             # Determine year for tagging - use year_override if provided, otherwise extract from pubdate
             year_for_tag = year_override
             if year_for_tag is None and episode_pubdate:
-                pubdate_str = episode_pubdate
-                # Try to parse standard RSS date format first (RFC 2822/822)
-                parsed_pubdate = parsedate(pubdate_str)
-                if parsed_pubdate:
-                    year_for_tag = str(
-                        parsed_pubdate[0]
-                    )  # Year is the first element of the parsedate tuple
-                else:
-                    # If standard parsing fails, try to parse ISO 8601 format 'yyyy-MM-ddTHH:mm:ss'
-                    # Handle various ISO 8601 formats by removing timezone info
-                    # Remove timezone offset (like +02:00, -05:00) and Z suffix
-                    clean_date = re.sub(
-                        r"[Zz]$", "", pubdate_str
-                    )  # Remove Z or z suffix
-                    clean_date = re.sub(
-                        r"([+-]\d{2}):?(\d{2})$", "", clean_date
-                    )  # Remove +/-HH:MM or +/-HHMM timezone
-                    try:
-                        import time
-
-                        parsed_iso = time.strptime(clean_date, "%Y-%m-%dT%H:%M:%S")
-                        year_for_tag = str(parsed_iso.tm_year)
-                    except (ValueError, IndexError):
-                        # If all parsing attempts fail, skip adding year tag
-                        pass
+                year_for_tag = parse_pubdate_for_year(episode_pubdate)
 
             # Determine file type based on extension and use appropriate mutagen class
             file_ext = match.group(3).lower()
@@ -1048,8 +1035,13 @@ def add_id3_tags(
 
             try:
                 if file_ext == ".mp3":
-                    audio_file = ID3(file_path)
-
+                    try:
+                        # Try to load existing ID3 tags
+                        audio_file = ID3(file_path)
+                    except:
+                        # If no ID3 tags exist, create a new ID3 tag
+                        audio_file = ID3()
+                    
                     # Add ID3 tags for MP3
                     audio_file["TIT2"] = TIT2(encoding=3, text=clean_title)  # Title
                     audio_file["TALB"] = TALB(encoding=3, text=album)  # Album
@@ -1099,7 +1091,7 @@ def add_id3_tags(
                             data=current_cover_data,
                         )
 
-                    audio_file.save(v2_version=3)  # Force ID3 tag version 2.3.0
+                    audio_file.save(file_path, v2_version=3)  # Force ID3 tag version 2.3.0, and specify the file to save to
                 elif file_ext in [".m4a", ".m4b", ".mp4", ".aac"]:
                     try:
                         print(f"  -> Adding tags to {filename} (M4A)...")
@@ -1276,7 +1268,7 @@ def main():
         help="Force download all episodes, overwrite existing files",
     )
     parser.add_argument(
-        "--podcast-mode",
+        "--podcast",
         action="store_true",
         help="Enable podcast mode: sets genre to 'Podcast', disc number to publication year, and track number to month+day (mmdd)",
     )
@@ -1292,7 +1284,7 @@ def main():
     target_directory = args.directory
     limit = args.limit
     force_download_all = args.force_download_all
-    podcast_mode = args.podcast_mode
+    podcast_mode = args.podcast
 
     try:
         # Download the RSS XML
